@@ -66,6 +66,41 @@ class StoryLiteTest(unittest.TestCase):
         self.assertEqual(lite.route('lets go','We could investigate the dusty cupboard.'),'release')
         self.assertEqual(lite.route('lets go','We could explore a hidden lighthouse.'),'followup')
 
+    def test_prepared_discovery_can_enter_relaxed_talk_without_scene_words(self):
+        row={'id':'synthetic','status':'prepared','opening_reply':None,
+             'opening_scene':'A brass hatch stands beside a silver radio.',
+             'created_at':datetime.now(timezone.utc).isoformat(),'mode':'standalone',
+             'turn':0,'library_version':'1.1.synthetic'}
+        lite=self.lite(row)
+        for text in ('Anything curious on your mind?',
+                     "It's a quiet evening. I'm just enjoying our conversation.",
+                     'Ein ruhiger Abend, einfach plaudern.'):
+            self.assertEqual(lite.route(text),'release')
+        for text in ('I feel sad this quiet evening.','My dog is in pain.',
+                     'What is the database error?','Do you remember my sister?',
+                     '/settings'):
+            self.assertEqual(lite.route(text),'normal')
+
+    def test_short_references_only_advance_an_immediate_active_story(self):
+        row={'id':'synthetic','status':'active','opening_reply':'A public opening.',
+             'opening_scene':'A brass hatch stands beside a silver radio.'}
+        lite=self.lite(row)
+        for text in ('open it','I examine it carefully.','lets go','lets goo',
+                     'what happens next','öffne das'):
+            self.assertEqual(lite.route(text),'normal',text)
+            lite.story_was_last=True
+            self.assertEqual(lite.route(text),'action',text)
+            lite.story_was_last=False
+        lite.story_was_last=True
+        self.assertEqual(lite.route('Tell me what you see.'),'dialogue')
+        self.assertEqual(lite.route('That reminds me, do you remember my sister?'),'normal')
+        self.assertEqual(lite.route('Tell me about it.'),'dialogue')
+        self.assertEqual(lite.route('What does that suggest?'),'dialogue')
+        self.assertEqual(lite.route('/talk'),'pause')
+        self.assertEqual(lite.route('/abandon'),'abandon')
+        lite.story_was_last=False
+        self.assertEqual(lite.route('continue our story'),'start')
+
     def test_pause_aborts_a_registered_local_connection(self):
         lite=self.lite(None)
         class Socket:
@@ -75,6 +110,36 @@ class StoryLiteTest(unittest.TestCase):
         lite.pause()
         self.assertTrue(lite.pause_event.is_set())
         self.assertLess(lite.last_pause_s,1)
+
+    def test_failed_idle_validation_removes_unseen_world(self):
+        lite=self.lite(None)
+        def begin(**_):
+            lite.director.row={'id':'synthetic','status':'active'}
+            return {'world_id':'synthetic','new':True,'scene':'Invalid synthetic scene'}
+        def invalid(*_):raise ValueError('synthetic validation failure')
+        lite.director.begin=begin
+        lite.director.validate_reply=invalid
+        lite.director.discard_unseen=lambda _:setattr(lite.director,'row',None)
+        with self.assertRaises(ValueError):lite.prepare_now()
+        self.assertIsNone(lite.director.world())
+        self.assertTrue(lite.preparing_done.is_set())
+
+    def test_public_exchange_restored_without_real_memory_writes(self):
+        from test_story import FakeModel
+        with tempfile.TemporaryDirectory() as folder:
+            lab=Lab(data=folder,config={'model':'synthetic','story_enabled':True,
+                    'lean_core_enabled':False,'num_ctx':8192},opener=FakeModel())
+            try:
+                lab.memory.add_message(lab.conversation_id,'user','A synthetic real fact.')
+                with lab.memory.db:lab.memory.db.execute("UPDATE messages SET created_at='2000-01-01T00:00:00+00:00'")
+                opening=lab.story.begin()
+                lab.story.commit_opening(opening['world_id'],'A fictional room invites exploration.')
+                lite=StoryLite(lab,lab.story)
+                self.assertEqual(lite.recent_exchange()[-1]['content'],'A fictional room invites exploration.')
+                self.assertEqual(lab.memory.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0],1)
+                lite.story_was_last=False
+                self.assertIsNone(lite.recent_exchange())
+            finally:lab.story.close();lab.memory.close()
 
     def test_structured_director_stream_is_assembled_before_parsing(self):
         parts=['{"value":','"synthetic"}']

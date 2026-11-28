@@ -432,6 +432,11 @@ class Lab:
                     previous=self.memory.db.execute('SELECT role,text FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 2',(self.conversation_id,)).fetchall()
                     prior_assistant=previous[0]['text'] if previous and previous[0]['role']=='assistant' else None
                     prior_user=previous[1]['text'] if len(previous)>1 and previous[1]['role']=='user' else None
+                    story_exchange=self.story_lite.recent_exchange()
+                    if story_exchange:
+                        prior_user=story_exchange[0]['content']
+                        prior_assistant=story_exchange[-1]['content']
+                        self.story_lite.story_was_last=True
                     lite_route=self.story_lite.route(prompt,prior_assistant,prior_user)
                     if lite_route=='release':
                         return self._story_lite_release(prompt,on_text,model,origin)
@@ -453,6 +458,7 @@ class Lab:
                 return self._chat(prompt,context,on_text,model,origin)
             finally:
                 if lite_paused and self.story_lite and not self.stop_event.is_set():
+                    self.story_lite.story_was_last=lite_route in ('release','action','dialogue','start','origin')
                     self.story_lite.resume(normal_turn=lite_route in ('normal','followup'))
                 self.chat_done.set()
 
@@ -465,6 +471,10 @@ class Lab:
         dialogue_prompt=('A small, explicitly fictional discovery may enter this conversation. '
                          'Reply as GIZMO in one or two natural sentences. Use only this released '
                          'observation. Do not invent consequences, secret causes or real biography. '
+                         'Be a curious fellow discoverer, not a narrator or game master. '
+                         'Make the fictional frame clear without claiming a real observation of the user. '
+                         'This is a NEW imagined discovery, not a memory or something the user mentioned. '
+                         'Introduce it as your own imagined possibility; never attribute the scene to the user. '
                          'Let the user continue normally if they wish.\nObservation: '+scene+'\nUser: '+prompt)
         pending='';released='';first=None
         def safe_stream(chunk):
@@ -478,7 +488,7 @@ class Lab:
                     if first is None:first=time.perf_counter()-started
                     on_text(safe)
                 released+=safe;pending=pending[end:]
-        result=self._chat(dialogue_prompt,context=[],on_text=safe_stream if on_text else None,
+        result=self._chat(dialogue_prompt,context=self.memory.recent(self.conversation_id,6),on_text=safe_stream if on_text else None,
                           model=model,origin=origin,response_tokens=160,context_window=8192)
         if result['abort_reason']!='completed' or not result['answer'].strip():
             result['abort_reason']='story_generation_failed'
@@ -521,11 +531,25 @@ class Lab:
             world_id=brief['world_id']
             history=self.story.dialogue_history(world_id)
             context_s=time.perf_counter()-context_started
-            dialogue_prompt=('We are in an explicitly fictional adventure. Answer the user naturally and briefly '
+            dialogue_instruction=('We are in an explicitly fictional adventure. Answer the user naturally and briefly '
                              '(usually one or two sentences). Use only released observations and established '
-                             'public state. If a detail is unknown, say so. Do not invent world changes, secret '
+                             'public state as a curious fellow discoverer, not an all-knowing narrator. '
+                             'If a detail is unknown, say so. Do not invent world changes, secret '
                              'causes, new clues or future outcomes. Do not treat fiction as real biography. '
-                             'Public context: '+json.dumps(brief,ensure_ascii=False)+'\nUser: '+prompt)
+                             'Public context: ')
+            # Keep complete recent exchanges before large redundant state JSON.
+            # The Director retains the full state; omission never changes canon.
+            candidates=[brief,{key:value for key,value in brief.items() if key!='public_state'},
+                        {'world_id':world_id,'turn':brief['turn']}]
+            probe_config={**self.config,'num_predict':160}
+            for public in candidates:
+                dialogue_prompt=dialogue_instruction+json.dumps(public,ensure_ascii=False)+'\nUser: '+prompt
+                try:
+                    _,_,probe=assemble_context(self.personality,'',dialogue_prompt,history,
+                                              lambda *_:([],0),probe_config)
+                    if probe['history_messages']>=min(4,len(history)):break
+                except ContextBudgetError:
+                    continue
             pending='';released='';visible_started=None
             def safe_stream(chunk):
                 nonlocal pending,released,visible_started
@@ -578,6 +602,7 @@ class Lab:
             director_s=time.perf_counter()-director_started
             scene=decision['scene']+'\nConsequence: '+decision['consequence']
         dialogue_prompt=('We are in an explicitly fictional adventure. Reply briefly, usually 1–3 sentences. Speak as GIZMO, in your usual '
+                         'curious fellow-discoverer role, never as an all-knowing narrator or game master. In your '
                          'personality, using only the following released observations. Do not assert '
                          'fiction as the user\'s real biography. Do not invent secret causes, unseen '
                          'events or future outcomes. Present the situation naturally and leave a free '

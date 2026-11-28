@@ -45,6 +45,43 @@ class FakeModel:
 
 
 class StoryTest(unittest.TestCase):
+    def test_large_public_state_keeps_recent_dialogue_in_same_context_window(self):
+        model=FakeModel()
+        with tempfile.TemporaryDirectory() as folder:
+            lab=self.setup_lab(folder,model)
+            try:
+                opening=lab.story.begin()
+                lab.story.commit_opening(opening['world_id'],'A fictional room invites exploration.')
+                state={'synthetic_large_detail':'A'*3000}
+                with lab.story.db:lab.story.db.execute('UPDATE worlds SET public_state_json=?', (json.dumps(state),))
+                lab.personality='S'*4800
+                lab.config['lean_core_enabled']=True
+                result=lab._story_chat('Tell me what you see.','dialogue',None,None,'synthetic')
+                self.assertEqual(result['abort_reason'],'completed')
+                self.assertEqual(result['options']['num_ctx'],8192)
+                sent=json.dumps(model.payloads[-1]['messages'])
+                self.assertNotIn('A'*3000,sent)
+                self.assertIn('A fictional room invites exploration.',sent)
+                self.assertEqual(json.loads(lab.story.world()['public_state_json']),state)
+            finally:lab.story.close();lab.memory.close()
+
+    def test_initial_public_state_cannot_contain_secret(self):
+        model=FakeModel()
+        def leaking(request,timeout):
+            response=model(request,timeout)
+            packet=json.load(response)
+            result=json.loads(packet['message']['content'])
+            result['public_state']={'leak':'SYNTHETIC_CANON_TOKEN'}
+            packet['message']['content']=json.dumps(result)
+            return io.BytesIO(json.dumps(packet).encode())
+        with tempfile.TemporaryDirectory() as folder:
+            lab=self.setup_lab(folder,model)
+            lab.opener=leaking
+            try:
+                with self.assertRaises(ValueError):lab.story.begin(mode='standalone')
+                self.assertIsNone(lab.story.world())
+            finally:lab.story.close();lab.memory.close()
+
     def setup_lab(self,root,model):
         data=Path(root)
         (data/'GIZMO_Awakening_V2_EN.txt').write_text('Synthetic companion profile.',encoding='utf-8')

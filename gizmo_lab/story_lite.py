@@ -25,6 +25,30 @@ def topic_words(text):
             if word.casefold() not in STOPWORDS}
 
 
+def receptive_moment(prompt):
+    """A rare optional discovery fits relaxed chatter, never a task or distress."""
+    text=prompt.strip().casefold()
+    if text.startswith('/') or re.search(
+        r'\b(?:remember|recall|sister|family|dog|health|pain|sad|upset|grief|died|'
+        r'worried|afraid|urgent|help|problem|error|settings|model|database|'
+        r'erinner|schwester|hund|traurig|angst|schmerz|hilfe|fehler)\w*\b',text):
+        return False
+    return bool(re.search(
+        r"\b(?:anything (?:curious|interesting|on your mind)|what(?:'s| is) on your mind|"
+        r"just (?:chatting|enjoying our conversation)|quiet evening|having (?:a cup of )?tea|"
+        r"bin wieder da|ruhiger abend|einfach (?:plaudern|reden)|was beschäftigt dich)\b",text))
+
+
+def short_story_reference(prompt):
+    text=' '.join(prompt.casefold().replace('’',"'").split())
+    if len(text)>100:return False
+    return bool(re.search(r'\b(?:it|that|this|there|next|weiter|das|dort)\b',text) or
+                re.match(r"(?:(?:tell|show) me what you (?:see|notice)|what do you (?:see|notice)|"
+                         r"what (?:should|could) we (?:investigate|examine)|was siehst du)",text) or
+                any(SequenceMatcher(None,text,item).ratio()>=.83 for item in
+                    ("lets go","let's go","show me","yes let's do it","yes lets do it")))
+
+
 def accepts_previous_scene(prompt,previous_assistant,previous_user=None):
     """A short assent only matters after GIZMO just proposed a fictional scene."""
     if not previous_assistant:return False
@@ -80,6 +104,24 @@ class StoryLite:
         self.last_pause_s=0.0
         self.connection=None
         self.connection_lock=threading.Lock()
+        self.story_was_last=None
+
+    def recent_exchange(self):
+        """Restore public story continuity without putting fiction in real Memory."""
+        if self.story_was_last is False:return None
+        row=self.director.world()
+        if not row or row['status']!='active' or not row['opening_reply']:return None
+        history=self.director.dialogue_history(row['id'])
+        if not history:return None
+        if self.story_was_last is None:
+            normal=self.lab.memory.db.execute(
+                'SELECT created_at FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1',
+                (self.lab.conversation_id,)).fetchone()
+            talk=self.director.db.execute('SELECT MAX(created_at) FROM dialogue WHERE world_id=?',
+                                          (row['id'],)).fetchone()[0]
+            latest=max(row['updated_at'],talk or row['updated_at'])
+            if normal and normal['created_at']>=latest:return None
+        return history[-2:]
 
     def _clear_connection(self,connection):
         with self.connection_lock:
@@ -177,6 +219,7 @@ class StoryLite:
             if age<hours:return False
         self.preparing_done.clear()
         if self.lab.analyzer:self.lab.analyzer.pause()
+        world_id=None
         try:
             if self.stop_event.is_set() or self.pause_event.is_set():return False
             origin_chance=float(self.lab.config.get('story_lite_origin_chance',.25))
@@ -184,11 +227,15 @@ class StoryLite:
             prepared=self.director.begin(style='a brief discovery emerging from an ordinary moment',
                                          mode=mode,profile='micro')
             if not prepared['new']:return False
+            world_id=prepared['world_id']
             self.director.validate_reply(prepared['scene'],prepared['world_id'])
             with self.director.db:
                 self.director.db.execute("UPDATE worlds SET status='prepared' WHERE id=? AND turn=0 AND opening_reply IS NULL",
                                          (prepared['world_id'],))
             return True
+        except Exception:
+            if world_id:self.director.discard_unseen(world_id)
+            raise
         finally:
             self.preparing_done.set()
             if self.lab.analyzer and not self.lab.stop_event.is_set() and not self.pause_event.is_set():
@@ -208,6 +255,12 @@ class StoryLite:
     def route(self,prompt,previous_assistant=None,previous_user=None):
         """Deterministic relevance gate; no model call to choose the route."""
         text=prompt.strip().casefold()
+        control=self.director.intent(prompt,False)
+        if control in ('pause','abandon'):return control
+        if (not re.search(r'\b(?:story|fiction|fictional|adventure|geschichte|fiktion)\b',text) and
+            re.search(r'\b(?:remember|recall|erinner\w*|my (?:sister|family|dog|pet|job)|'
+                      r'meine? (?:schwester|familie|hund))\b',text)):
+            return 'normal'
         accepted=accepts_previous_scene(prompt,previous_assistant,previous_user)
         prepared=self.prepared()
         if prepared:
@@ -217,19 +270,28 @@ class StoryLite:
             if text.startswith(('/story','/adventure')) and prepared['mode']=='connected':
                 self.director.discard_unseen(prepared['id'])
                 return 'start'
-            explicit=text.startswith(('/story','/origin'))
+            explicit=control in ('start','origin')
             overlap=len(topic_words(prompt)&topic_words(prepared['opening_scene']))
             prior_overlap=len(topic_words(previous_assistant or '')&topic_words(prepared['opening_scene']))
-            if explicit or (overlap>=2 and self.director.intent(prompt,True)=='dialogue') or (accepted and prior_overlap>=2):
+            if explicit or receptive_moment(prompt) or (overlap>=2 and self.director.intent(prompt,True)=='dialogue') or (accepted and prior_overlap>=2):
                 return 'release'
             return 'followup' if accepted else 'normal'
+        if control=='start':return 'start'
         row=self.director.world()
         if row and row['status']=='active' and row['opening_reply']:
             intent=self.director.intent(prompt,True)
             brief=self.director.public_brief()
             context=brief['opening'] or ''
             context+=' '.join(str(item) for item in brief['recent_observations'])
-            relevant=len(topic_words(prompt)&topic_words(context))>=2 or text.startswith(('/story','/origin'))
+            immediate=self.story_was_last is True
+            relevant=(len(topic_words(prompt)&topic_words(context))>=2 or
+                      text.startswith(('/story','/origin')) or
+                      (immediate and short_story_reference(prompt)))
+            assent=' '.join(re.sub(r"[^\w\s']",' ',text).split())
+            advance=any(SequenceMatcher(None,assent,item).ratio()>=.83 for item in
+                        ("lets go","let's go","yes let's do it","yes lets do it","what happens next"))
+            if immediate and advance and intent=='dialogue':
+                return 'action'
             if relevant and intent=='action':return 'action'
             if relevant and intent=='dialogue':return 'dialogue'
         if text.startswith('/origin'):return 'origin'
