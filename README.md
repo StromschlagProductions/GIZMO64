@@ -1,6 +1,10 @@
 # GIZMO-64
 
-## Aktuell: LAB 0.8.0 / C64-Client 0.3.0
+## Aktuell: LAB 0.9.8 / C64-Client 0.4.0
+
+C64 0.4.0 ergänzt die hardwaregeprüfte fiktionale Awakening-Sequenz und startet mit mittlerer Schriftgröße. [Freigabebefund](docs/C64-0.4.0-RELEASE.md), [Anleitung](docs/kurzanleitung-0.4.0.md). Regulär: `GIZMO64.PRG` und `GIZMO64-v0.4.0.zip`; C64 0.3.0 bleibt als Rückfall erhalten. Die PC-Engine bleibt LAB 0.9.8.
+
+## Historischer Stand 0.3.0
 
 LAB 0.8.0 ergÃ¤nzt den optionalen [Story Director](gizmo_lab/STORY-DIRECTOR.md) mit eigener fiktionaler SQLite-Welt. Der C64-Client 0.3.0 und seine Kommunikation bleiben unverÃ¤ndert.
 

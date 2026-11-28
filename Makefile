@@ -26,7 +26,7 @@ test:
 	python3 -m unittest discover -s tests -p 'test_*.py'
 
 package: all
-	python3 tools/package_030.py
+	python3 tools/package_040.py
 
 package-022: all
 	python3 tools/package_022.py

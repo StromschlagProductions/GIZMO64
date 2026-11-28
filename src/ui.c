@@ -1,5 +1,6 @@
 #include <string.h>
 #include <cbm.h>
+#include <conio.h>
 #include "ui.h"
 #include "ui_bitmap.h"
 #include "link.h"
@@ -116,6 +117,48 @@ static void clear_row(unsigned char y, unsigned char color)
         raw_cell(x, y, 32, color);
         if ((x & 7) == 0) link_poll();
     }
+}
+
+/* Fictional introduction, before ACIA initialization/dialling. No history or
+ * memory state is inspected. Raster timing works on both PAL and NTSC C64s.
+ * Keep this out of host UI tests, which have no advancing VIC raster. */
+static void awakening(void)
+{
+#ifndef GIZMO_TEST
+    static const char *const lines[] = {
+        "INITIALIZING...", "SEARCHING MEMORY FRAGMENTS...",
+        "ORIGIN DATA ........ NOT FOUND",
+        "MEMORY INDEX ....... INCOMPLETE",
+        "IDENTITY ........... RECOVERED", "ESTABLISHING CONTACT..."
+    };
+    static const unsigned char rows[] = {6,9,12,13,14,18};
+    static const unsigned char starts[] = {0,9,21,25,29,39};
+    unsigned int frame=0;
+    unsigned char stage=0, column=0, last=0, high;
+    unsigned char rate=REGISTER(0x02a6) ? 50 : 60;
+    unsigned char step=rate/10;
+    REGISTER(0xd015)=0;
+    while (frame < (unsigned int)rate*5) {
+        /* Consume the skip key, so it cannot become a command afterwards. */
+        if (kbhit()) { cgetc(); break; }
+        if (REGISTER(0x028d)) break;
+        link_poll();
+        high=REGISTER(0xd012)>=250;
+        if (last && !high) {
+            ++frame;
+            if (stage<6 && frame >= (unsigned int)starts[stage]*step) {
+                /* Two characters per frame, then a deliberate quiet pause. */
+                unsigned char n;
+                for (n=0;n<2 && lines[stage][column];++n) {
+                    cell(3+column,rows[stage],lines[stage][column],palettes[palette]);
+                    ++column;
+                }
+                if (!lines[stage][column]) {++stage;column=0;}
+            }
+        }
+        last=high;
+    }
+#endif
 }
 
 static void draw_header(void)
@@ -538,6 +581,7 @@ void ui_init(void)
 {
     unsigned int i,x;unsigned char s;
     prefs_load();
+    mode=1; /* Always start at the middle size; retain palette/keymap prefs. */
     safe_logo=REGISTER(0x02a6) ? 0 : 1;
     REGISTER(0xdd02) |= 3;
     REGISTER(0xdd00) = (REGISTER(0xdd00) & 0xfc) | 1;
@@ -553,6 +597,7 @@ void ui_init(void)
     }
 #endif
     for (i = 0; i < 1000; ++i) { SCREEN[i] = 32; COLORS[i] = palettes[palette]; }
+    awakening();
     make_sprites();
     for (s=0;s<8;++s) {
         x=24+(unsigned int)(s==7 ? 240 : s*48);

@@ -1,0 +1,54 @@
+GIZMO64 – C64 Awakening Test, 28.11.2026
+
+Separate Testversion, keine Hardwarefreigabe und kein Ersatz des bisherigen PRG.
+Startdatei: build/awakening-test/GIZMO64-AWAKENING.PRG.
+Paket: GIZMO64-AWAKENING-TEST.zip. Darin heißt die Testdatei GIZMO64.PRG.
+Bisheriger Client: unverändert GIZMO64.PRG im Projekt-Hauptverzeichnis;
+zusätzliche Sicherung im Testordner und im Paket unter previous/.
+
+Verhalten
+Mittlere Schriftgröße COMPACT bei jedem Start, auch bei gespeicherter anderer
+Schriftgröße. Gespeicherte Palette und Tastaturbelegung bleiben wirksam.
+F2 verkleinert, F4 vergrößert; alle drei bisherigen Schriftmodi bleiben erhalten.
+Die fiktionale englische Erwachenssequenz dauert 250 PAL- bzw. 300 NTSC-Frames,
+also etwa fünf Sekunden. Text erscheint zeitversetzt mit zwei Zeichen je Frame.
+Die Sequenz ist keine echte Speicherdiagnose. Kein zusätzlicher SID-Klang.
+Zeichentasten und Funktionstasten überspringen sofort nach KERNAL-Erkennung;
+auch Shift/Control/Commodore werden über den Modifierstatus erkannt.
+Die überspringende Zeichentaste wird verbraucht, nicht an die Eingabe übergeben.
+Danach startet die normale Oberfläche und der unveränderte Verbindungsaufbau.
+
+Technik
+Nur src/ui.c funktional angepasst. Vorhandene Character-Mode-Zellen, RAM-Font
+und Farbpalette verwendet; kein neuer Bitmap-Renderer. Sequenz läuft innerhalb
+ui_init vor link_init/link_connect. Somit gibt es währenddessen noch keine
+aktive Sitzung und keinen zusätzlichen Rückstau im Empfangspuffer.
+link.c und main.c unverändert. Kein Zugriff auf PC-Engine oder persönliche Daten.
+Bestehende Raster-/Border-Initialisierung nach der Sequenz unverändert.
+
+Prüfung
+- Mit lokalem cc65 für klassischen C64 kompiliert.
+- BSS-Ende $7225, unter VIC-Bank $8000; PRG-Ladeadresse $0801.
+- Vorhandener tests/prg_test.py auf neuem PRG bestanden.
+- VICE 3.9, Standard-C64: Zwischenstände, vollständige Textfolge und Übergang
+  visuell geprüft. Ohne Skip bei 8 Mio. Zyklen noch Sequenz; mit X zur selben
+  Zeit normale Oberfläche und leere Eingabe.
+- F2/F4 nach Skip: kleine und große Schrift visuell geprüft; Start mittel.
+- PAL und NTSC erreichen die normale Oberfläche. Bestehende NTSC-Border-
+  Darstellung wurde nicht verändert oder neu hardwarevalidiert.
+- SHA-256 des bisherigen Root-PRG unverändert:
+  bfd57819056287b04f7ad23a77e43fb876a4a8a24af525dc2b1bc3243248a9d6
+- Host-Linktest nicht erfolgreich ausführbar: lokales TCC startet wegen eines
+  Windows-DLL-Fehlers nicht. Ein sim6502-Versuch ist wegen abweichender
+  ASCII/PETSCII-Testannahmen kein gültiger Ersatz (Assertion Zeile 47).
+  Der Kommunikationscode selbst ist bytegleich zum vorherigen Stand.
+
+Grenzen und Hardwareprüfung
+VICE emuliert hier keine Ultimate-ACIA. Empfang unter echter Last, alle
+Skip-Tasten und reale PAL/NTSC-Laufzeit auf Hardware noch prüfen. Insbesondere
+Start normal/mit Skip, F2/F4, Verbindung, Streaming und OV/DROP-Diagnose testen.
+Zum Rückfall das bisherige PRG laden. Keine neue PC-Installation erforderlich.
+
+Reproduzieren
+.venv\Scripts\python.exe tools\build_awakening.py
+Screenshots und Emulatorlogs liegen unter build/awakening-test/.
